@@ -2233,6 +2233,10 @@ class AkshareFetcher(BaseFetcher):
         close_col = next((c for c in ['最新价', '最新价', 'close','lastPrice'] if c in df.columns), None)
         pre_close_col = next((c for c in ['昨收', '昨日收盘', 'pre_close','lastClose'] if c in df.columns), None)
         amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None) 
+        volume_col = next((c for c in ['成交量', 'volume', 'vol'] if c in df.columns), None)
+        if code_col is None or close_col is None or pre_close_col is None:
+            return None
+        up_amount = down_amount = up_volume = down_volume = 0.0
         
         limit_up_count = 0
         limit_down_count = 0
@@ -2240,17 +2244,22 @@ class AkshareFetcher(BaseFetcher):
         down_count = 0
         flat_count = 0
 
-        for code, name, current_price, pre_close, amount in zip(
-            df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
+        volumes = df[volume_col] if volume_col else [None] * len(df)
+        names = df[name_col] if name_col else [""] * len(df)
+        for code, name, current_price, pre_close, amount, volume in zip(
+            df[code_col], names, df[close_col], df[pre_close_col],
+            df[amount_col] if amount_col else [None] * len(df), volumes
         ):
             
             # 跳过停牌或价格无效的行情行。
             current_price = safe_float(current_price)
             pre_close = safe_float(pre_close)
+            amount_val = safe_float(amount)
+            volume_val = safe_float(volume)
             if (
                 current_price is None or not np.isfinite(current_price) or current_price <= 0
                 or pre_close is None or not np.isfinite(pre_close) or pre_close <= 0
-                or safe_float(amount) == 0
+                or amount_val == 0
             ):
                 continue
             
@@ -2286,8 +2295,16 @@ class AkshareFetcher(BaseFetcher):
 
                 if current_price > pre_close:
                     up_count += 1
+                    if amount_val is not None and np.isfinite(amount_val):
+                        up_amount += amount_val
+                    if volume_val is not None and np.isfinite(volume_val):
+                        up_volume += volume_val
                 elif current_price < pre_close:
                     down_count += 1
+                    if amount_val is not None and np.isfinite(amount_val):
+                        down_amount += amount_val
+                    if volume_val is not None and np.isfinite(volume_val):
+                        down_volume += volume_val
                 else:
                     flat_count += 1
                 
@@ -2302,14 +2319,115 @@ class AkshareFetcher(BaseFetcher):
             'limit_up_count': limit_up_count,
             'limit_down_count': limit_down_count,
             'total_amount': 0.0,
+            'up_amount': up_amount / 1e8,
+            'down_amount': down_amount / 1e8,
+            'up_volume': up_volume,
+            'down_volume': down_volume,
         }
         
         # 成交额统计
         if amount_col and amount_col in df.columns:
-            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce')
-            stats['total_amount'] = (df[amount_col].sum() / 1e8)
+            numeric_amount = pd.to_numeric(df[amount_col], errors='coerce')
+            numeric_amount = numeric_amount.where(np.isfinite(numeric_amount))
+            total_amount = numeric_amount.sum(min_count=1)
+            stats['total_amount'] = (
+                float(total_amount) / 1e8
+                if pd.notna(total_amount) and np.isfinite(total_amount)
+                else 0.0
+            )
             
         return stats
+
+    @staticmethod
+    def _third_friday(year: int, month: int):
+        """CFFEX 股指期货交割日 = 合约到期月份的第三个周五"""
+        import calendar
+        cal = calendar.Calendar(firstweekday=calendar.MONDAY)
+        fridays = [
+            d for d in cal.itermonthdates(year, month)
+            if d.month == month and d.weekday() == 4
+        ]
+        return fridays[2]
+
+    def _estimate_if_expiry(self, ref_date):
+        """估算 IF 主力合约交割日：主力通常为当月合约，过期后滚动到下月。"""
+        expiry = self._third_friday(ref_date.year, ref_date.month)
+        if expiry < ref_date:
+            year = ref_date.year + (1 if ref_date.month == 12 else 0)
+            month = (ref_date.month % 12) + 1
+            expiry = self._third_friday(year, month)
+        return expiry
+
+    def get_index_futures_basis(self) -> Optional[Dict[str, Any]]:
+        """
+        获取 IF（沪深300股指期货）主力合约相对现货的升贴水基差。
+
+        数据源：新浪期货主力连续合约（IF0） + 东财沪深300指数日线。
+        交割日按"距今天最近的第三个周五"估算（expiry_estimated=True）。
+        """
+        import math
+        import akshare as ak
+
+        try:
+            self._set_random_user_agent()
+            self._enforce_rate_limit()
+
+            futures_df = _akshare_call_with_timeout(
+                ak.futures_main_sina,
+                symbol='IF0',
+                timeout=self._market_stats_call_timeout,
+                call_name="ak.futures_main_sina",
+            )
+            if futures_df is None or futures_df.empty:
+                logger.warning("[Akshare] IF0 main futures contract data is empty")
+                return None
+            futures_last = futures_df.iloc[-1]
+            futures_close = safe_float(futures_last.get('收盘价'))
+            futures_date = str(futures_last.get('日期') or '')
+            if not futures_close or not math.isfinite(futures_close):
+                logger.warning("[Akshare] IF0 main futures contract close price is invalid")
+                return None
+
+            spot_df = _akshare_call_with_timeout(
+                ak.stock_zh_index_daily_em,
+                symbol='sh000300',
+                timeout=self._market_stats_call_timeout,
+                call_name="ak.stock_zh_index_daily_em",
+            )
+            if spot_df is None or spot_df.empty:
+                logger.warning("[Akshare] CSI 300 spot index data is empty")
+                return None
+            spot_last = spot_df.iloc[-1]
+            spot_close = safe_float(spot_last.get('close'))
+            if not spot_close or not math.isfinite(spot_close):
+                logger.warning("[Akshare] CSI 300 spot index close price is invalid")
+                return None
+
+            basis = futures_close - spot_close
+            basis_rate = basis / spot_close
+
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            expiry = self._estimate_if_expiry(today)
+            days_to_expiry = max((expiry - today).days, 1)
+            annualized_basis_rate = basis_rate * 365 / days_to_expiry
+
+            return {
+                'symbol': 'IF0',
+                'spot_code': 'sh000300',
+                'spot_name': '沪深300',
+                'spot_close': spot_close,
+                'futures_close': futures_close,
+                'futures_date': futures_date,
+                'basis': basis,
+                'basis_rate': basis_rate,
+                'expiry_date': expiry.isoformat(),
+                'days_to_expiry': days_to_expiry,
+                'annualized_basis_rate': annualized_basis_rate,
+                'expiry_estimated': True,
+            }
+        except Exception as e:
+            logger.warning("[Akshare] Failed to fetch index-futures basis: %s", e)
+            return None
 
     def get_sector_rankings(self, n: int = 5) -> Optional[Tuple[List[Dict], List[Dict]]]:
         """

@@ -462,6 +462,7 @@ def run_market_review(
     persist_history: bool = True,
     trigger_source: str = "cli",
     progress_callback: Optional[Callable[[int, str], None]] = None,
+    review_mode: Optional[str] = None,
 ) -> Optional[str] | Optional[MarketReviewRunResult]:
     """
     执行大盘复盘分析
@@ -491,7 +492,7 @@ def run_market_review(
         if override_region is not None
         else (getattr(runtime_config, 'market_review_region', 'cn') or 'cn')
     )
-    run_markets = _resolve_market_review_regions(raw_region)
+    run_markets = ["cn"] if review_mode == "cn_internals" else _resolve_market_review_regions(raw_region)
     persist_region = ','.join(run_markets) if len(run_markets) > 1 else run_markets[0]
     logger.info(
         "[MarketReview] component=market_review action=start trigger_source=%s query_id=%s region=%s",
@@ -550,6 +551,7 @@ def run_market_review(
                     analyzer=analyzer,
                     region=mkt,
                     config=runtime_config,
+                    review_mode=review_mode,
                 )
                 if progress_callback is not None and total_markets > 0:
                     slice_start = 15.0 + (73.0 * market_idx) / total_markets
@@ -619,6 +621,7 @@ def run_market_review(
                 analyzer=analyzer,
                 region=run_region,
                 config=runtime_config,
+                review_mode=review_mode,
             )
             if progress_callback is not None:
                 _emit_progress(15, _get_market_review_progress_text(report_language, "prepare"))

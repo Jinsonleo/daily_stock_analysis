@@ -175,6 +175,7 @@ def _run_market_review_background(
     lock_token: Optional[_MarketReviewExecutionLock] = None,
     config: Optional[Config] = None,
     query_id: Optional[str] = None,
+    review_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run market review after the API response has been accepted."""
     from src.core.market_review import run_market_review
@@ -192,6 +193,8 @@ def _run_market_review_background(
             "return_structured": True,
             "trigger_source": "api",
         }
+        if review_mode:
+            review_kwargs["review_mode"] = review_mode
         if query_id:
             review_kwargs["query_id"] = query_id
 
@@ -674,9 +677,9 @@ def trigger_market_review(
     request = request or MarketReviewRequest()
 
     runtime_config = _with_request_report_language(config, request.report_language)
-    effective_region = request.region or (
+    effective_region = "cn" if request.review_mode == "cn_internals" else (request.region or (
         normalize_market_review_region_lenient(runtime_config.market_review_region) or "cn"
-    )
+    ))
 
     lock_token = _try_acquire_market_review_lock(runtime_config)
     if lock_token is None:
@@ -698,6 +701,7 @@ def trigger_market_review(
                 lock_token=lock_token,
                 config=runtime_config,
                 query_id=task_id,
+                review_mode=request.review_mode,
             ),
             stock_code="market_review",
             stock_name="大盘复盘",

@@ -32,7 +32,8 @@ describe('SidebarNav', () => {
 
     expect(screen.getByRole('link', { name: '选股' })).toHaveAttribute('href', '/screening');
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/portfolio', '/decision-signals']);
+    expect(hrefs.slice(0, 4)).toEqual(['/', '/cn-internals', '/chat', '/screening']);
+    expect(hrefs.indexOf('/screening')).toBe(hrefs.indexOf('/chat') + 1);
     expect(screen.getByText('投研分析')).toBeInTheDocument();
     expect(screen.getByText('组合与验证')).toBeInTheDocument();
     expect(screen.getByText('系统')).toBeInTheDocument();

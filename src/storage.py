@@ -1425,6 +1425,64 @@ class SkillOpinionOutcomeRecord(Base):
     )
 
 
+class MarketInternalsSnapshot(Base):
+    """Persisted intraday breadth and TRIN snapshots."""
+
+    __tablename__ = 'market_internals_snapshots'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ts = Column(DateTime, nullable=False, index=True)
+    trade_date = Column(String(10), nullable=False, index=True)
+    up_count = Column(Integer, nullable=False, default=0)
+    down_count = Column(Integer, nullable=False, default=0)
+    flat_count = Column(Integer, nullable=False, default=0)
+    limit_up_count = Column(Integer, nullable=False, default=0)
+    limit_down_count = Column(Integer, nullable=False, default=0)
+    total_amount = Column(Float, nullable=False, default=0.0)
+    up_amount = Column(Float, nullable=False, default=0.0)
+    down_amount = Column(Float, nullable=False, default=0.0)
+    up_volume = Column(Float, nullable=False, default=0.0)
+    down_volume = Column(Float, nullable=False, default=0.0)
+    breadth_ratio = Column(Float)
+    up_amount_ratio = Column(Float)
+    up_volume_ratio = Column(Float)
+    amount_spread = Column(Float)
+    volume_spread = Column(Float)
+    trin_amount = Column(Float)
+    trin_volume = Column(Float)
+    signals = Column(Text)
+    created_at = Column(DateTime, default=datetime.now)
+
+
+class MarketInternalsDaily(Base):
+    """Persisted daily market breadth, TRIN and McClellan oscillator."""
+
+    __tablename__ = 'market_internals_daily'
+
+    trade_date = Column(String(10), primary_key=True)
+    up_count = Column(Integer, nullable=False, default=0)
+    down_count = Column(Integer, nullable=False, default=0)
+    flat_count = Column(Integer, nullable=False, default=0)
+    limit_up_count = Column(Integer, nullable=False, default=0)
+    limit_down_count = Column(Integer, nullable=False, default=0)
+    total_amount = Column(Float, nullable=False, default=0.0)
+    up_amount = Column(Float, nullable=False, default=0.0)
+    down_amount = Column(Float, nullable=False, default=0.0)
+    up_volume = Column(Float, nullable=False, default=0.0)
+    down_volume = Column(Float, nullable=False, default=0.0)
+    breadth_ratio = Column(Float)
+    up_amount_ratio = Column(Float)
+    up_volume_ratio = Column(Float)
+    amount_spread = Column(Float)
+    volume_spread = Column(Float)
+    trin_amount = Column(Float)
+    trin_volume = Column(Float)
+    advance_decline_diff = Column(Integer)
+    mcl = Column(Float)
+    signals = Column(Text)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 

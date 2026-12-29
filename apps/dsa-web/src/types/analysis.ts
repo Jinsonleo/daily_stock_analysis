@@ -28,6 +28,7 @@ export interface AnalysisRequest {
 }
 
 export interface MarketReviewRequest {
+  reviewMode?: 'default' | 'cn_internals';
   sendNotification?: boolean;
   reportLanguage?: ReportLanguage;
   regions?: readonly MarketReviewRegion[];

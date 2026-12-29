@@ -106,6 +106,7 @@ export const analysisApi = {
       '/api/v1/analysis/market-review',
       {
         send_notification: data.sendNotification ?? true,
+        ...(data.reviewMode !== undefined && { review_mode: data.reviewMode }),
         report_language: data.reportLanguage,
         ...(data.regions !== undefined && { region: serializeMarketReviewRegions(data.regions) }),
       },

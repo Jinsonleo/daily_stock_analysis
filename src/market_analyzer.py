@@ -223,6 +223,11 @@ class MarketOverview:
     limit_up_count: int = 0             # 涨停家数
     limit_down_count: int = 0           # 跌停家数
     total_amount: float = 0.0           # 两市成交额（亿元）
+    up_amount: float = 0.0
+    down_amount: float = 0.0
+    up_volume: float = 0.0
+    down_volume: float = 0.0
+    index_futures_basis: Optional[Dict[str, Any]] = None
     # north_flow: float = 0.0           # 北向资金净流入（亿元）- 已废弃，接口不可用
     
     # 板块涨幅榜
@@ -264,13 +269,16 @@ class MarketAnalyzer:
     4. 搜索市场新闻
     5. 生成大盘复盘报告
     """
-    
+
+    review_mode: str = "default"
+
     def __init__(
         self,
         search_service: Optional[SearchService] = None,
         analyzer=None,
         region: str = "cn",
         config: Optional[Any] = None,
+        review_mode: Optional[str] = None,
     ):
         """
         初始化大盘分析器
@@ -287,6 +295,7 @@ class MarketAnalyzer:
         self.data_manager = DataFetcherManager()
         self.region = region if region in ("cn", "us", "hk", "jp", "kr", "tw", "au") else "cn"
         self.profile: MarketProfile = get_profile(self.region)
+        self.review_mode = review_mode if review_mode in ("default", "cn_internals") else "default"
         self.strategy = get_market_strategy_blueprint(self.region)
 
     def _log_context(self) -> str:
@@ -636,8 +645,11 @@ Focus on KOSPI, KOSDAQ, semiconductor heavyweights, and global technology risk a
 - 均衡：指数分化或量能未明显放大，仓位保守执行。
 - 防守：突破失守且波动率抬升时，优先减码并保留反弹可交易性。"""
         if not (self.region == "cn" and self._get_review_language() == "en"):
-            return self.strategy.to_prompt_block()
-        return """## Strategy Blueprint: A-share Three-Phase Recap Strategy
+            block = self.strategy.to_prompt_block()
+            if self.review_mode == "cn_internals":
+                block += "\nCN market-internals focus: validate market breadth, amount/volume TRIN, advancing versus declining turnover, and index-futures basis. Use returned data only and label missing fields."
+            return block
+        block = """## Strategy Blueprint: A-share Three-Phase Recap Strategy
 Focus on index trend, liquidity, and sector rotation to shape the next-session trading plan.
 
 ### Strategy Principles
@@ -663,6 +675,9 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 - Offensive: indices rise in sync, turnover expands, and core themes strengthen.
 - Balanced: index divergence or low-volume consolidation; keep sizing controlled and wait for confirmation.
 - Defensive: indices weaken and laggards broaden; prioritize risk control and de-risking."""
+        if self.review_mode == "cn_internals":
+            block += "\nCN market-internals focus: validate market breadth, amount/volume TRIN, advancing versus declining turnover, and index-futures basis. Use returned data only and label missing fields."
+        return block
 
     def _get_strategy_markdown_block(self, review_language: str | None = None) -> str:
         review_language = review_language or self._get_review_language()
@@ -697,12 +712,18 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 - **主题主线**：识别可延续和可放大的行业主线与防守线索。
 """
         if not (self.region == "cn" and review_language == "en"):
-            return self.strategy.to_markdown_block()
-        return """### 6. Strategy Framework
+            block = self.strategy.to_markdown_block()
+            if self.review_mode == "cn_internals":
+                block += "\n\nCN market internals: review breadth, TRIN, turnover/volume splits, and index-futures basis. Never invent unavailable data."
+            return block
+        block = """### 6. Strategy Framework
 - **Trend Structure**: Determine whether the market is in an uptrend, range, or defensive phase.
 - **Liquidity & Sentiment**: Track breadth, turnover expansion, and whether leaders are diverging.
 - **Leading Themes**: Focus on sectors with catalysts and sustained leadership while avoiding broadening weakness.
 """
+        if self.review_mode == "cn_internals":
+            block += "\n\nCN market internals: review breadth, TRIN, turnover/volume splits, and index-futures basis. Never invent unavailable data."
+        return block
 
     def _get_market_mood_text(self, mood_key: str, review_language: str | None = None) -> str:
         review_language = review_language or self._get_review_language()
@@ -786,6 +807,12 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         if self.profile.has_market_stats:
             self._emit_progress(progress_callback, 30, self._stage_progress_message("market_stats"))
             self._get_market_statistics(overview)
+        if self.review_mode == "cn_internals":
+            try:
+                basis = self.data_manager.get_index_futures_basis()
+                overview.index_futures_basis = basis or None
+            except Exception as exc:  # noqa: BLE001 - optional provider must fail open
+                logger.warning("[Market] index-futures basis unavailable: %s", exc)
 
         # 3. 获取板块涨跌榜（A 股有，美股暂无）
         if self.profile.has_sector_rankings:
@@ -854,7 +881,11 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 overview.flat_count = stats.get('flat_count', 0)
                 overview.limit_up_count = stats.get('limit_up_count', 0)
                 overview.limit_down_count = stats.get('limit_down_count', 0)
-                overview.total_amount = stats.get('total_amount', 0.0)
+                overview.total_amount = float(stats.get('total_amount') or 0.0)
+                overview.up_amount = float(stats.get('up_amount') or 0.0)
+                overview.down_amount = float(stats.get('down_amount') or 0.0)
+                overview.up_volume = float(stats.get('up_volume') or 0.0)
+                overview.down_volume = float(stats.get('down_volume') or 0.0)
                 overview.market_stats_received = True
 
                 coverage = stats.get("coverage")
@@ -926,6 +957,37 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         except Exception as e:
             logger.warning("[Market] %s action=get_concept_rankings status=failed error=%s", self._log_context(), e)
     
+    @staticmethod
+    def _compute_market_internals(overview: MarketOverview) -> Dict[str, Any]:
+        up_count = int(overview.up_count or 0)
+        down_count = int(overview.down_count or 0)
+        flat_count = int(overview.flat_count or 0)
+        total_amount = float(overview.total_amount or 0.0)
+        up_amount = float(overview.up_amount or 0.0)
+        down_amount = float(overview.down_amount or 0.0)
+        up_volume = float(overview.up_volume or 0.0)
+        down_volume = float(overview.down_volume or 0.0)
+
+        valid = up_count + down_count + flat_count
+        out: Dict[str, Any] = {"valid_count": valid}
+        if valid:
+            out["breadth_ratio"] = up_count / valid
+        if total_amount > 0:
+            out["up_amount_ratio"] = up_amount / total_amount
+            if valid:
+                out["amount_spread"] = out["up_amount_ratio"] - out["breadth_ratio"]
+        volume_total = up_volume + down_volume
+        if volume_total > 0:
+            out["up_volume_ratio"] = up_volume / volume_total
+            if valid:
+                out["volume_spread"] = out["up_volume_ratio"] - out["breadth_ratio"]
+        if down_count > 0:
+            if up_amount > 0 and down_amount > 0:
+                out["trin_amount"] = (up_count / down_count) / (up_amount / down_amount)
+            if up_volume > 0 and down_volume > 0:
+                out["trin_volume"] = (up_count / down_count) / (up_volume / down_volume)
+        return out
+
     # def _get_north_flow(self, overview: MarketOverview):
     #     """获取北向资金流入"""
     #     try:
@@ -1975,6 +2037,28 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                         f"- **Guidance**: {light['guidance']}",
                     ]
                 )
+            if self.review_mode == "cn_internals" and has_stats:
+                internals = self._compute_market_internals(overview)
+                lines.extend(["", "| Market internals | Value |", "|------|------|"])
+                if internals.get("breadth_ratio") is not None:
+                    lines.append(f"| Advancer share | {internals['breadth_ratio']:.1%} |")
+                if internals.get("trin_amount") is not None:
+                    lines.append(f"| TRIN by turnover | {internals['trin_amount']:.3f} |")
+                if internals.get("trin_volume") is not None:
+                    lines.append(f"| TRIN by volume | {internals['trin_volume']:.3f} |")
+                if internals.get("amount_spread") is not None:
+                    lines.append(f"| Turnover spread | {internals['amount_spread']:.1%} |")
+                if internals.get("volume_spread") is not None:
+                    lines.append(f"| Volume spread | {internals['volume_spread']:.1%} |")
+                basis = overview.index_futures_basis or {}
+                if basis:
+                    lines.append(
+                        f"| IF0 basis | {basis.get('basis', 0.0):+.2f} pts, "
+                        f"{basis.get('basis_rate', 0.0):.2%}; estimated annualized "
+                        f"{basis.get('annualized_basis_rate', 0.0):.2%} |"
+                    )
+                else:
+                    lines.append("| IF0 basis | Unavailable |")
             if has_stats:
                 if lines:
                     lines.append("")
@@ -1999,6 +2083,28 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     f"- **操作建议**：{light['guidance']}",
                 ]
             )
+        if self.review_mode == "cn_internals" and has_stats:
+            internals = self._compute_market_internals(overview)
+            lines.extend(["", "| 市场内部结构指标 | 数值 |", "|------|------|"])
+            if internals.get("breadth_ratio") is not None:
+                lines.append(f"| 市场宽广度 | {internals['breadth_ratio']:.1%} |")
+            if internals.get("trin_amount") is not None:
+                lines.append(f"| 成交额 TRIN | {internals['trin_amount']:.3f} |")
+            if internals.get("trin_volume") is not None:
+                lines.append(f"| 成交量 TRIN | {internals['trin_volume']:.3f} |")
+            if internals.get("amount_spread") is not None:
+                lines.append(f"| 成交额剪刀差 | {internals['amount_spread']:.1%} |")
+            if internals.get("volume_spread") is not None:
+                lines.append(f"| 成交量剪刀差 | {internals['volume_spread']:.1%} |")
+            basis = overview.index_futures_basis or {}
+            if basis:
+                lines.append(
+                    f"| IF0 基差 | {basis.get('basis', 0.0):+.2f} 点，"
+                    f"{basis.get('basis_rate', 0.0):.2%}；估算年化 "
+                    f"{basis.get('annualized_basis_rate', 0.0):.2%} |"
+                )
+            else:
+                lines.append("| IF0 基差 | 暂不可用 |")
         if has_stats:
             if lines:
                 lines.append("")

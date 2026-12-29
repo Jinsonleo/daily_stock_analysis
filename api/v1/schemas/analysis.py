@@ -121,6 +121,11 @@ class MarketReviewRequest(BaseModel):
             "也接受 notify 作为请求体别名（与个股 analyze 字段名对齐）"
         ),
     )
+    review_mode: Optional[Literal["default", "cn_internals"]] = Field(
+        None,
+        validation_alias=AliasChoices("review_mode", "reviewMode"),
+        description="大盘复盘模式：default 为常规复盘，cn_internals 为 A 股市场内部结构专项复盘",
+    )
     report_language: Optional[Literal["zh", "en", "ko"]] = Field(
         None,
         validation_alias=AliasChoices("report_language", "reportLanguage"),

@@ -4404,6 +4404,20 @@ class DataFetcherManager:
         logger.warning("[MarketStats] component=market_stats action=complete status=empty purpose=%s", purpose)
         return {}
 
+    def get_index_futures_basis(self) -> Dict[str, Any]:
+        """Return the first supported index-futures basis snapshot."""
+        for fetcher in self._fetchers:
+            getter = getattr(fetcher, "get_index_futures_basis", None)
+            if not callable(getter):
+                continue
+            try:
+                result = getter()
+                if result:
+                    return result
+            except Exception as exc:  # noqa: BLE001 - optional market data
+                logger.warning("[MarketStats] index-futures basis provider failed: %s", exc)
+        return {}
+
     def _run_with_timeout(
         self,
         task: Callable[[], Any],

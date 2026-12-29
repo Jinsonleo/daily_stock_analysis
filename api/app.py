@@ -226,6 +226,28 @@ def _schedule_stock_index_background_refresh(app: FastAPI, reason: str) -> None:
     )
 
 
+
+async def _market_internals_collect_loop() -> None:
+    """Collect one close snapshot on weekdays while the API process is running."""
+    from datetime import datetime as dt, time as clock_time
+    from zoneinfo import ZoneInfo
+    from src.services.market_internals_service import get_market_internals_service
+
+    shanghai_tz = ZoneInfo("Asia/Shanghai")
+    while True:
+        try:
+            now_sh = dt.now(shanghai_tz)
+            if now_sh.weekday() < 5 and now_sh.time() >= clock_time(15, 0):
+                trade_date = now_sh.date().isoformat()
+                service = get_market_internals_service()
+                if not await run_in_threadpool(service.has_snapshot_for_date, trade_date):
+                    await run_in_threadpool(service.collect_snapshot, now_sh.replace(tzinfo=None))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - optional monitoring must not stop the API
+            logger.warning("[market-internals] collect loop error: %s", exc)
+        await asyncio.sleep(600)
+
 def _load_runtime_scheduler_args() -> dict:
     raw_value = os.getenv(RUNTIME_SCHEDULER_ARGS_ENV)
     if not raw_value:
@@ -296,6 +318,7 @@ async def app_lifespan(app: FastAPI):
         runtime_scheduler=app.state.runtime_scheduler_service,
     )
     _schedule_stock_index_background_refresh(app, "startup")
+    app.state.market_internals_collect_task = asyncio.create_task(_market_internals_collect_loop())
     # 名称解析器的 AkShare 缓存预热：命中磁盘缓存则零网络加载，否则发起
     # 后台单飞拉取。把冷启动等待从首个用户请求挪到进程启动窗口。
     from src.services.name_to_code_resolver import warmup_akshare_cache
@@ -304,6 +327,11 @@ async def app_lifespan(app: FastAPI):
     try:
         yield
     finally:
+        collect_task = getattr(app.state, "market_internals_collect_task", None)
+        if collect_task is not None and not collect_task.done():
+            collect_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await collect_task
         refresh_task = getattr(app.state, "stock_index_refresh_task", None)
         if refresh_task is not None and not refresh_task.done():
             refresh_task.cancel()

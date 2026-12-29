@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [New feature] Added the CN market-internals page with breadth, turnover/volume TRIN, amount and volume spreads, MCL, and available IF basis data. The API attempts one weekday close snapshot and persists it in SQLite. Imported 16 daily and 16 intraday records from the legacy database.
+
 <!-- 新条目格式：- [类型] 描述（类型取值：新功能/改进/修复/文档/测试/chore）-->
 
 ## [3.37.0] - 2026-12-20

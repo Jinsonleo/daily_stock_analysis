@@ -1208,6 +1208,8 @@ class EfinanceFetcher(BaseFetcher):
         close_col = next((c for c in ['最新价', '最新价', 'close','lastPrice'] if c in df.columns), None)
         pre_close_col = next((c for c in ['昨收', '昨日收盘', 'pre_close','lastClose'] if c in df.columns), None)
         amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None) 
+        volume_col = next((c for c in ['成交量', 'volume', 'vol'] if c in df.columns), None)
+        up_amount = down_amount = up_volume = down_volume = 0.0
         
         if code_col is None or close_col is None or pre_close_col is None:
             return None
@@ -1215,6 +1217,7 @@ class EfinanceFetcher(BaseFetcher):
         codes = df[code_col]
         names = df[name_col] if name_col else [""] * len(df)
         amounts = df[amount_col] if amount_col else [None] * len(df)
+        volumes = df[volume_col] if volume_col else [None] * len(df)
 
         limit_up_count = 0
         limit_down_count = 0
@@ -1223,12 +1226,13 @@ class EfinanceFetcher(BaseFetcher):
         flat_count = 0
         counted_rows = 0
 
-        for code, name, raw_close, raw_pre_close, raw_amount in zip(
-            codes, names, df[close_col], df[pre_close_col], amounts
+        for code, name, raw_close, raw_pre_close, raw_amount, raw_volume in zip(
+            codes, names, df[close_col], df[pre_close_col], amounts, volumes
         ):
             current_price = safe_float(raw_close)
             pre_close = safe_float(raw_pre_close)
             amount_val = safe_float(raw_amount)
+            volume_val = safe_float(raw_volume)
 
             # 停牌过滤：缺失价格、无效昨收、或成交额为 0 均跳过
             if (
@@ -1279,8 +1283,16 @@ class EfinanceFetcher(BaseFetcher):
 
                 if current_price > pre_close:
                     up_count += 1
+                    if amount_val is not None and np.isfinite(amount_val):
+                        up_amount += amount_val
+                    if volume_val is not None and np.isfinite(volume_val):
+                        up_volume += volume_val
                 elif current_price < pre_close:
                     down_count += 1
+                    if amount_val is not None and np.isfinite(amount_val):
+                        down_amount += amount_val
+                    if volume_val is not None and np.isfinite(volume_val):
+                        down_volume += volume_val
                 else:
                     flat_count += 1
 
@@ -1295,13 +1307,22 @@ class EfinanceFetcher(BaseFetcher):
             'limit_up_count': limit_up_count,
             'limit_down_count': limit_down_count,
             'total_amount': 0.0,
+            'up_amount': up_amount / 1e8,
+            'down_amount': down_amount / 1e8,
+            'up_volume': up_volume,
+            'down_volume': down_volume,
         }
         
         # 成交额统计
         if amount_col and amount_col in df.columns:
             numeric_amount = pd.to_numeric(df[amount_col], errors='coerce')
+            numeric_amount = numeric_amount.where(np.isfinite(numeric_amount))
             total_amount = numeric_amount.sum(min_count=1)
-            stats['total_amount'] = float(total_amount) / 1e8 if pd.notna(total_amount) else 0.0
+            stats['total_amount'] = (
+                float(total_amount) / 1e8
+                if pd.notna(total_amount) and np.isfinite(total_amount)
+                else 0.0
+            )
             
         return stats
 
